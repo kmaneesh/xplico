@@ -47,9 +47,8 @@ pycmpl: $(SRC:.py=.pyc)
 
 %.pyc: %.py
 	rm -f $@
-	if [ -d "__pycache__" ]; then rm -f __pycache__/$*.cpython-*.pyc; fi
 	$(PYCMPL) $<
-	if [ -d "__pycache__" ]; then cp __pycache__/$*.cpython-*.pyc $@; fi
+	if [ -d "__pycache__" ]; then mv __pycache__/*.pyc $@; fi
 
 clean:
 	rm -f *~
