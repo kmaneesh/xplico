@@ -37,8 +37,8 @@ SUBDIRS =
 SRC = ximysql.c
 
 # compilation
-CFLAGS += $(shell mysql_config --cflags)
-LDFLAGS += $(shell mysql_config --libs)
+CFLAGS += $(shell mariadb_config --cflags)
+LDFLAGS += $(shell mariadb_config --libs)
 
 # To make it visible
 export CC CCPP ROOT_DIR CFLAGS LDFLAGS INCLUDE_DIR

@@ -221,7 +221,7 @@ int CaptDisMain(int argc, char *argv[])
     struct pcap_ref ref;
     FILE *fp;
     bool end, ses_id, pol_id;
-    struct pcappkt_hdr *pkt_header;
+    struct pcap_pkthdr *pkt_header;
     const u_char *pkt_data;
     static time_t tm = 0;
     struct pcap_file_header fh;

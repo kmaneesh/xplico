@@ -79,7 +79,6 @@ struct _tca_flow {
     char buff[TCP_CA_LINE_MAX_SIZE];
     char *l7prot_type;
     struct ndpi_flow_struct *l7flow;
-    struct ndpi_id_struct *l7src, *l7dst;
     ndpi_protocol l7prot_id;
     unsigned char stage;
     bool syn_clt;

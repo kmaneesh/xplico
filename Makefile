@@ -84,7 +84,10 @@ CC = $(CROSS_COMPILE)gcc
 STRIP = $(CROSS_COMPILE)strip
 else
 STRIP = strip
+ARCH = $(shell uname -m)
+ifneq ($(filter x86_64 i386 i686, $(ARCH)),)
 CFLAGS += -DXPL_X86=1
+endif
 endif
 
 # timeout connection in realtime acq

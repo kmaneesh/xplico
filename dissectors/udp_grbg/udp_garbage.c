@@ -82,11 +82,10 @@ static volatile unsigned int incr;
 static struct ndpi_detection_module_struct *ndpi = NULL;
 static pthread_mutex_t ndpi_mux;  /* mutex to access the ndpi handler */
 static unsigned int ndpi_flow_struct_size;
-static unsigned int ndpi_proto_size;
 static long limit_pkts;
 
 
-static ndpi_protocol nDPIPacket(packet *pkt, struct ndpi_flow_struct *l7flow, struct ndpi_id_struct *l7src, struct ndpi_id_struct *l7dst, bool ipv4)
+static ndpi_protocol nDPIPacket(packet *pkt, struct ndpi_flow_struct *l7flow, bool ipv4)
 {
     void *data;
     size_t offset, size;
@@ -113,13 +112,13 @@ static ndpi_protocol nDPIPacket(packet *pkt, struct ndpi_flow_struct *l7flow, st
     when = when * NDPI_TICK_RES;
     when += pkt->cap_usec/1000;  /* (1000000 / NDPI_TICK_RES) */;
     pthread_mutex_lock(&ndpi_mux);
-    l7prot_id = ndpi_detection_process_packet(ndpi, l7flow, data, size, when, l7src, l7dst);
+    l7prot_id = ndpi_detection_process_packet(ndpi, l7flow, data, size, when, NULL);
     pthread_mutex_unlock(&ndpi_mux);
 
     return l7prot_id;
 }
 
-static bool UdpGrbCheck(int flow_id)
+static unsigned char UdpGrbCheck(int flow_id)
 {
     if (FlowPktNum(flow_id) > limit_pkts || FlowIsClose(flow_id) == TRUE) {
         return TRUE;
@@ -250,34 +249,14 @@ packet* UdpGrbDissector(int flow_id)
     char buff[UDP_CFG_LINE_MAX_SIZE];
     char *l7prot_type;
     struct ndpi_flow_struct *l7flow;
-    struct ndpi_id_struct *l7src, *l7dst;
     ndpi_protocol l7prot_id;
 
     LogPrintf(LV_DEBUG, "UDP garbage id: %d", flow_id);
 
-    /* ndpi init */ 
+    /* ndpi init */
     l7flow = xcalloc(1, ndpi_flow_struct_size);
     if (l7flow == NULL) {
         LogPrintf(LV_ERROR, "Out of memory");
-        l7src = NULL;
-        l7dst = NULL;
-    }
-    else {
-        l7src = xcalloc(1, ndpi_proto_size);
-        if (l7src != NULL) {
-            l7dst = xcalloc(1, ndpi_proto_size);
-            if (l7dst == NULL) {
-                xfree(l7src);
-                xfree(l7flow);
-                l7src = NULL;
-                l7flow = NULL;
-            }
-        }
-        else {
-            xfree(l7flow);
-            l7flow = NULL;
-            l7dst = NULL;
-        }
     }
 
     /* init */
@@ -367,14 +346,9 @@ packet* UdpGrbDissector(int flow_id)
         end_cap = pkt->cap_sec;
         /* protocol type -ndpi- */
         if (l7prot_type == NULL && l7flow != NULL) {
-            if (UdpGrbClientPkt(priv, pkt)) {
-                l7prot_id = nDPIPacket(pkt, l7flow, l7src, l7dst, ipv4);
-            }
-            else {
-                l7prot_id = nDPIPacket(pkt, l7flow, l7dst, l7src, ipv4);
-            }
-            if (l7prot_id.master_protocol != NDPI_PROTOCOL_UNKNOWN) {
-                l7prot_type = ndpi_protocol2name(ndpi, l7prot_id, buff, UDP_CFG_LINE_MAX_SIZE);
+            l7prot_id = nDPIPacket(pkt, l7flow, ipv4);
+            if (l7prot_id.proto.master_protocol != NDPI_PROTOCOL_UNKNOWN) {
+                l7prot_type = ndpi_protocol2name(ndpi, l7prot_id.proto, buff, UDP_CFG_LINE_MAX_SIZE);
             }
         }
 #if GRB_FILE
@@ -454,8 +428,6 @@ packet* UdpGrbDissector(int flow_id)
     /* ndpi free */
     if (l7flow != NULL) {
         xfree(l7flow);
-        xfree(l7src);
-        xfree(l7dst);
         l7flow = NULL;
     }
     if (l7prot_type == NULL)
@@ -531,8 +503,6 @@ int DissecRegist(const char *file_cfg)
 int DissectInit(void)
 {
     char tmp_dir[256];
-    NDPI_PROTOCOL_BITMASK all;
-
     /* part of file name */
     incr = 0;
 
@@ -569,17 +539,13 @@ int DissectInit(void)
 
     /* ndpi */
     pthread_mutex_init(&ndpi_mux, NULL);
-    ndpi = ndpi_init_detection_module(ndpi_no_prefs);
+    ndpi = ndpi_init_detection_module(NULL);
     if (ndpi == NULL) {
         LogPrintf(LV_ERROR, "nDPi initializzation failed");
 
         return -1;
     }
-    /* enable all protocols */
-    NDPI_BITMASK_SET_ALL(all);
-    ndpi_set_protocol_detection_bitmask2(ndpi, &all);
-    ndpi_proto_size = ndpi_detection_get_sizeof_ndpi_id_struct();
     ndpi_flow_struct_size = ndpi_detection_get_sizeof_ndpi_flow_struct();
-    ndpi_finalize_initalization(ndpi);
+    ndpi_finalize_initialization(ndpi);
     return 0;
 }

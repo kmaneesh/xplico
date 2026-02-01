@@ -101,7 +101,6 @@ static volatile unsigned int incr;
 /* ndpi */
 static struct ndpi_detection_module_struct *ndpi = NULL;
 static unsigned int ndpi_flow_struct_size;
-static unsigned int ndpi_proto_size;
 static long limit_pkts;
 
 static bool grpdis;
@@ -112,7 +111,7 @@ static int pthrs_ins;
 static pthread_mutex_t pthrs_mux;
 
 
-static ndpi_protocol nDPIPacket(packet *pkt, struct ndpi_flow_struct *l7flow, struct ndpi_id_struct *l7src, struct ndpi_id_struct *l7dst, bool ipv6)
+static ndpi_protocol nDPIPacket(packet *pkt, struct ndpi_flow_struct *l7flow, bool ipv6)
 {
     void *data;
     size_t offset, size;
@@ -139,13 +138,13 @@ static ndpi_protocol nDPIPacket(packet *pkt, struct ndpi_flow_struct *l7flow, st
     when = pkt->cap_sec;
     when = when * NDPI_TICK_RES;
     when += pkt->cap_usec/1000;  /* (1000000 / NDPI_TICK_RES) */;
-    l7prot_id = ndpi_detection_process_packet(ndpi, l7flow, data, size, when, l7src, l7dst);
+    l7prot_id = ndpi_detection_process_packet(ndpi, l7flow, data, size, when, NULL);
 
     return l7prot_id;
 }
 
 
-static bool TcpCaCheck(int flow_id)
+static unsigned char TcpCaCheck(int flow_id)
 {
     unsigned long pkt_num;
     
@@ -158,7 +157,7 @@ static bool TcpCaCheck(int flow_id)
 }
 
 
-static bool TcpCaCheckGrp(int flow_id)
+static unsigned char TcpCaCheckGrp(int flow_id)
 {
     unsigned long pkt_num;
     bool elab;
@@ -400,29 +399,10 @@ static int TcpCaDisFlowInit(tca_flow *ifw)
 
     LogPrintf(LV_DEBUG, "TCP analysis id: %d", ifw->flow_id);
 
-    /* ndpi init */ 
+    /* ndpi init */
     ifw->l7flow = xcalloc(1, ndpi_flow_struct_size);
     if (ifw->l7flow == NULL) {
         LogPrintf(LV_ERROR, "Out of memory");
-        ifw->l7src = NULL;
-        ifw->l7dst = NULL;
-    }
-    else {
-        ifw->l7src = xcalloc(1, ndpi_proto_size);
-        if (ifw->l7src != NULL) {
-            ifw->l7dst = xcalloc(1, ndpi_proto_size);
-            if (ifw->l7dst == NULL) {
-                xfree(ifw->l7src);
-                xfree(ifw->l7flow);
-                ifw->l7src = NULL;
-                ifw->l7flow = NULL;
-            }
-        }
-        else {
-            xfree(ifw->l7flow);
-            ifw->l7flow = NULL;
-            ifw->l7dst = NULL;
-        }
     }
     
     /* init */
@@ -517,16 +497,11 @@ static int TcpCaDisFlow(tca_flow *ifw, packet *pkt)
         ifw->end_cap = pkt->cap_sec;
         
         /* protocol type -ndpi- */
-        if (ifw->stage != 4 && (ifw->l7prot_type == NULL || ifw->l7prot_id.master_protocol == NDPI_PROTOCOL_HTTP) && ifw->l7flow != NULL && ins == TRUE) {
-            if (clnt) {
-                ifw->l7prot_id = nDPIPacket(pkt, ifw->l7flow, ifw->l7src, ifw->l7dst, ifw->priv.ipv6);
-            }
-            else {
-                ifw->l7prot_id = nDPIPacket(pkt, ifw->l7flow, ifw->l7dst, ifw->l7src, ifw->priv.ipv6);
-            }
-            if (ifw->l7prot_id.app_protocol != NDPI_PROTOCOL_UNKNOWN) {
+        if (ifw->stage != 4 && (ifw->l7prot_type == NULL || ifw->l7prot_id.proto.master_protocol == NDPI_PROTOCOL_HTTP) && ifw->l7flow != NULL && ins == TRUE) {
+            ifw->l7prot_id = nDPIPacket(pkt, ifw->l7flow, ifw->priv.ipv6);
+            if (ifw->l7prot_id.proto.app_protocol != NDPI_PROTOCOL_UNKNOWN) {
                 ifw->stage++;
-                ifw->l7prot_type = ndpi_protocol2name(ndpi, ifw->l7prot_id, ifw->buff, TCP_CA_LINE_MAX_SIZE);
+                ifw->l7prot_type = ndpi_protocol2name(ndpi, ifw->l7prot_id.proto, ifw->buff, TCP_CA_LINE_MAX_SIZE);
             }
         }
 #ifdef XPL_CHECK_CODE
@@ -608,12 +583,12 @@ static packet *TcpCaDisFlowEnd(tca_flow *ifw)
 {
     if (ifw->l7prot_type == NULL) {
         if (ifw->priv.ipv6)
-            ifw->l7prot_id = ndpi_guess_undetected_protocol(ndpi, ifw->l7flow, IPPROTO_TCP, 0, 0, ifw->priv.port_s, ifw->priv.port_d);
+            ifw->l7prot_id = ndpi_guess_undetected_protocol(ndpi, ifw->l7flow, IPPROTO_TCP);
         else
-            ifw->l7prot_id = ndpi_guess_undetected_protocol(ndpi, ifw->l7flow, IPPROTO_TCP, ifw->priv.ip_s.uint32, ifw->priv.ip_d.uint32, ifw->priv.port_s, ifw->priv.port_d);
-        
-        if (ifw->l7prot_id.master_protocol != NDPI_PROTOCOL_UNKNOWN) {
-            ifw->l7prot_type = ndpi_protocol2name(ndpi, ifw->l7prot_id, ifw->buff, TCP_CA_LINE_MAX_SIZE);
+            ifw->l7prot_id = ndpi_guess_undetected_protocol_v4(ndpi, ifw->l7flow, IPPROTO_TCP, ifw->priv.ip_s.uint32, ifw->priv.port_s, ifw->priv.ip_d.uint32, ifw->priv.port_d);
+
+        if (ifw->l7prot_id.proto.master_protocol != NDPI_PROTOCOL_UNKNOWN) {
+            ifw->l7prot_type = ndpi_protocol2name(ndpi, ifw->l7prot_id.proto, ifw->buff, TCP_CA_LINE_MAX_SIZE);
         }
         else {
             ifw->l7prot_type = "Unknown";
@@ -622,8 +597,6 @@ static packet *TcpCaDisFlowEnd(tca_flow *ifw)
     /* ndpi free */
     if (ifw->l7flow != NULL) {
         xfree(ifw->l7flow);
-        xfree(ifw->l7src);
-        xfree(ifw->l7dst);
     }
     
     /* tcp reset */
@@ -1015,8 +988,6 @@ int DissectInit(void)
 {
     char tmp_dir[256];
     int i;
-    NDPI_PROTOCOL_BITMASK all;
-
     /* part of file name */
     incr = 0;
     pthrs_ins = 0;
@@ -1081,17 +1052,14 @@ int DissectInit(void)
     mkdir(tmp_dir, 0x01FF);
 
     /* ndpi */
-    ndpi = ndpi_init_detection_module(ndpi_no_prefs);
+    ndpi = ndpi_init_detection_module(NULL);
     if (ndpi == NULL) {
         LogPrintf(LV_ERROR, "nDPi initializzation failed");
 
         return -1;
     }
-    /* enable all protocols */
-    NDPI_BITMASK_SET_ALL(all);
-    ndpi_set_protocol_detection_bitmask2(ndpi, &all);
-    ndpi_proto_size = ndpi_detection_get_sizeof_ndpi_id_struct();
     ndpi_flow_struct_size = ndpi_detection_get_sizeof_ndpi_flow_struct();
+    ndpi_finalize_initialization(ndpi);
 
     return 0;
 }
